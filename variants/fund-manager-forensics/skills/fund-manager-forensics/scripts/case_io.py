@@ -191,9 +191,10 @@ def build_case_from_cache(data_root: Path) -> Dict[str, Any]:
         "five_factors": modules.get("capital_five_factors", {}),
         "long_term_capital": modules.get("long_term_capital", {}),
     }
+    tenure_nav = [row for row in nav["records"] if start <= row["date"] <= end]
     case["tail_risk"] = {
-        **analyze_nav(nav["records"]),
-        "basis": "单位净值变化，未还原分红，不等于投资者总回报",
+        **(analyze_nav(tenure_nav) if len({row["date"] for row in tenure_nav}) >= 2 else {}),
+        "basis": "本次任职期内基金单位净值变化，共管期不归于个人；未还原分红，不等于投资者总回报",
         "metric": modules.get("tail_risk", {}),
     }
     case["compliance"] = modules.get("compliance", {})

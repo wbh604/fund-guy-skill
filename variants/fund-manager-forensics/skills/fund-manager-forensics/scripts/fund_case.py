@@ -44,6 +44,7 @@ def merge_agent_review(report: dict, agent: dict) -> dict:
             "sentence": verdict["sentence"],
             "reasons": verdict["reasons"],
             "flip_conditions": verdict["flip_conditions"],
+            "evidence_refs": list(verdict["evidence_refs"]),
             "evidence_ref": "/".join(verdict["evidence_refs"]),
         }
     )

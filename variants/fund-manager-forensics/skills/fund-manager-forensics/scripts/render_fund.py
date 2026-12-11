@@ -37,10 +37,33 @@ def render(r, stock_ohlc=None):
         return "".join(result)
     mode = "深度报告" if deep else "快报 · 未经深度 Agent 取证"
     sources = {s["id"]:s for s in r["sources"]}
+    def source_ids(value):
+        refs = value if isinstance(value, list) else [value]
+        return [k for ref in refs if isinstance(ref, str)
+                for k in re.findall(r"(?<![A-Za-z0-9])([A-Z][0-9]{2,})(?![A-Za-z0-9])", ref)
+                if k in sources]
+
     def cites(refs):
-        refs = refs if isinstance(refs, list) else [refs or ""]
-        ids = dict.fromkeys(re.findall(r"\b[A-D]\d{2,}\b", " ".join(refs)))
-        return " · ".join(f'<a href="#source-{e(k)}">{e(sources[k]["title"])}</a>' for k in ids if k in sources)
+        refs = refs if isinstance(refs, list) else [refs]
+        parts = {}
+        modules = m.get("module_index", {})
+        for ref in refs:
+            if not isinstance(ref, str) or not ref.strip():
+                continue
+            if ref.startswith("ledger:"):
+                module = modules.get(ref[7:])
+                module = module if isinstance(module, dict) else {}
+                ids = source_ids(module.get("evidence_refs")) + source_ids(module.get("evidence_ref"))
+                calculation = module.get("calculation")
+                if isinstance(calculation, str) and calculation.strip():
+                    parts[("calculation", calculation)] = f'<span>计算说明：{e(calculation)}</span>'
+                elif not ids:
+                    parts[("gap",)] = "<span>未找到可核对的来源或计算说明</span>"
+            else:
+                ids = source_ids(ref)
+            for k in ids:
+                parts[("source", k)] = f'<a href="#source-{e(k)}">{e(sources[k]["title"])}</a>'
+        return " · ".join(parts.values())
     head = f'<header><small>基金经理照妖镜　/　{mode}</small><h1>{e(r["people"]["manager"])}</h1><p>{e(f["short_name"])}　{e(f["code"])}　{e(f["share_class"])}</p><p>研究截至 {e(m["as_of"])}　｜　持仓截至 {e(m["evidence_cutoff"])}</p></header>'
     body = section("研究判断",f'<strong class="stamp">{e(v["label"])}</strong><h3>{e(v["sentence"])}</h3>{lis(v["reasons"])}<p>{cites(v.get("evidence_refs") or v.get("evidence_ref"))}</p>')
     body += section("机构怎么看",e(v["institutional_view"])+"<h3>什么变化会改判</h3>"+lis(v["flip_conditions"]))

@@ -59,6 +59,55 @@ class PortableFundTest(unittest.TestCase):
         self.assertIn("合成测试基金",html)
         self.assertIn("测试经理",html)
 
+    def test_tail_risk_ignores_pre_tenure_shock_and_includes_appointment_day(self):
+        self.put("raw/nav-series.json", {
+            "fund_code": self.code,
+            "records": [
+                {"date": "2024-01-02", "nav": 100},
+                {"date": "2024-04-30", "nav": 10},
+                {"date": "2024-05-01", "nav": 80},
+                {"date": "2024-05-02", "nav": 100},
+                {"date": "2024-06-03", "nav": 110},
+            ],
+        })
+        risk = api.build(self.folder, self.code, "deep")["tail_risk"]
+        self.assertEqual(risk["start_date"], "2024-05-01")
+        self.assertEqual(risk["max_drawdown_pct"], 0)
+        self.assertEqual(risk["total_return_pct"], 37.5)
+
+    def test_tail_risk_has_no_metrics_without_sufficient_tenure_observations(self):
+        for series in ([], [{"date": "2024-05-01", "nav": 100}]):
+            with self.subTest(series=series):
+                self.put("raw/nav-series.json", {
+                    "fund_code": self.code,
+                    "records": [{"date": "2024-04-30", "nav": 10}, *series],
+                })
+                risk = api.build(self.folder, self.code, "deep")["tail_risk"]
+                self.assertNotIn("max_drawdown_pct", risk)
+                self.assertNotIn("total_return_pct", risk)
+
+    def test_ledger_sources_and_missing_links_are_visible_in_the_report(self):
+        self.ledger["sources"][0]["title"] = "任期公告"
+        self.ledger["sources"][1]["title"] = "独立原文"
+        self.ledger["modules"] = {
+            "tenure_segmentation": {"evidence_ref": "A01"},
+            "calculation_only": {"calculation": "起止净值相除后减一"},
+            "unresolved": {"conclusion": "未定位原文"},
+        }
+        self.a["verdict"]["evidence_refs"] = ["ledger:tenure_segmentation", "A02", "ledger:tenure_segmentation"]
+        self.a["module_reviews"]["M01"]["evidence_refs"] = ["ledger:calculation_only", "ledger:unresolved"]
+        self.put("raw/evidence-ledger.json", self.ledger)
+        self.put("agent_analysis.json", self.a)
+        html = api.render(api.build(self.folder, self.code, "deep"))
+        verdict_html = html.split("机构怎么看", 1)[0]
+        self.assertEqual(verdict_html.count('href="#source-A01"'), 1)
+        self.assertIn('href="#source-A01">任期公告</a>', verdict_html)
+        self.assertIn('href="#source-A02">独立原文</a>', verdict_html)
+        self.assertIn('id="source-A01"', html)
+        self.assertIn("起止净值相除后减一", html)
+        self.assertIn("未找到可核对的来源或计算说明", html)
+        self.assertNotIn("ledger:", html.split("<script", 1)[0])
+
     def test_refuses_wrong_share_date_manager_passive_and_future_evidence(self):
         for field,value in [("fund_code","000020"),("as_of","2025-01-28")]:
             with self.subTest(field=field), self.assertRaises(ValueError):
@@ -85,8 +134,11 @@ class PortableFundTest(unittest.TestCase):
 
     def test_installed_zip_offline_renders_only_reviewed_synthetic_case(self):
         archive = installer.build_workbuddy_package(self.root/"dist")
-        with ZipFile(archive) as z:
-            z.extractall(self.root/"installed")
+        with ZipFile(archive) as generated, ZipFile(ROOT/"dist"/archive.name) as shipped:
+            self.assertEqual(set(generated.namelist()), set(shipped.namelist()))
+            for name in generated.namelist():
+                self.assertEqual(generated.read(name), shipped.read(name), name)
+            shipped.extractall(self.root/"installed")
         skill = self.root/"installed"/"fund-manager-forensics"
         self.assertTrue((skill/"references/design.md").is_file())
         inventory = json.loads((skill/"PACKAGE-MANIFEST.json").read_text())["files"]
